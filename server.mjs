@@ -225,6 +225,8 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
       }
     }else if(action==='avisoMultaCiente'){
       const aid=Math.floor(Number(p.id));if(!(aid>0))fail('Aviso não encontrado.');out={id:aid};summary='Aviso de multa: já avisei o aluno';
+    }else if(action==='msgLerNotif'){
+      const nid=Math.floor(Number(p.id));if(!(nid>0))fail('Aviso não encontrado.');out={id:nid};summary='Guardar aviso';
     }else if(action==='consultarAlunoResumo'){
       const st=(dat.students||[]).find(s=>s.id===Number(p.student_id));if(!st)fail('Aluno fora da sua turma.',403);
       out={student_id:st.id};summary='Consulta de saldo e multas';
