@@ -234,6 +234,14 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
       const st=(dat.students||[]).find(s=>s.id===Number(p.student_id));if(!st)fail('Aluno fora da sua turma.',403);
       if(action==='registrarMovimentacao'){
         const amount=num(p.amount,0.01,100000,'Digite um valor certo.');const kind=['credito','bonus'].includes(p.kind)?p.kind:'credito';
+        {const bz=dat.bonus||null;
+          if(dat.config&&dat.config.professor_pode_creditar===false)fail('Créditos pelo professor desativados.',403);
+          if(bz){
+            if(bz.max_each>0&&amount>bz.max_each)fail('Valor acima do permitido. O máximo que você pode dar é '+brl(Math.round(bz.max_each*100))+'.',403);
+            const pend=(await q("SELECT payload FROM educa_requests WHERE role=? AND subject_id=? AND action='registrarMovimentacao' AND status='esperando'",[role,id])).map(r=>{try{return JSON.parse(r.payload)}catch{return {}}});
+            if(bz.once_on&&((bz.given_students_today||[]).includes(st.id)||pend.some(x=>x.student_id===st.id)))fail('Bônus não aplicado! VOCÊ JÁ DEU BÔNUS A ESSE ALUNO HOJE. SÓ É POSSÍVEL UMA VEZ POR DIA.',403);
+            if(bz.limit_on){const pc=pend.reduce((a,x)=>a+Math.round(Number(x.amount||0)*100),0),left=Math.max(0,Number(bz.daily_limit||0)-Number(bz.given_today||0)-pc);if(Math.round(amount*100)>left)fail('Bônus não aplicado! VALOR ACIMA DO SEU LIMITE DE HOJE. VOCÊ AINDA PODE DAR '+brl(left)+'. TENTE COM OUTRO VALOR.',403)}
+          }}
         out={student_id:st.id,direction:'in',kind,amount,description:String(p.description||'').trim().slice(0,200)||'Crédito do professor'};if(!String(p.description||'').trim())fail('Escreva o motivo do crédito.');
         summary='Crédito de '+brl(Math.round(amount*100))+' para '+st.name;
       }else{
