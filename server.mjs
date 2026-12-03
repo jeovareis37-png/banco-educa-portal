@@ -5,7 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import {openDb} from './db.mjs';
 
-const HOME_MSG='Em casa você só consegue ver. Para fazer isso, procure o professor na escola.';
+const HOME_MSG='Isso só pode ser feito no computador do Banco Educa, na escola.';
 const tokenHash=t=>createHash('sha256').update(t).digest('hex');
 const pbk=(pw,salt)=>new Promise((res,rej)=>pbkdf2(pw,salt,600000,32,'sha256',(e,k)=>e?rej(e):res(k)));
 function fail(msg,status=400){const e=new Error(msg);e.status=status;throw e}
@@ -147,7 +147,7 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
   };
   const HOME_STUDENT=['consultarPix','transferirPix','solicitarEmprestimo','poupancaGuardar','poupancaTirar','poupancaMeta','enviarPedido','lerNotificacao','jogosComprarMoedas','jogosTrocarMedalhas','jogosIniciar','jogosFinalizar','msgResponder','msgLer'];
   const syncOk=s=>!!s?.updated_ms&&(now()-Number(s.updated_ms))<30000;
-  const HOME_TEACHER=['registrarMovimentacao','registrarMulta','avisoMultaCiente','msgResponder','msgLer','msgLerNotif','consultarAlunoResumo'];
+  const HOME_TEACHER=['registrarMovimentacao','registrarMulta','avisoMultaCiente','msgResponder','msgLer','msgLerNotif','consultarAlunoResumo','criarCliente','chamarGerente'];
   app.post('/api/action',auth,limit('action',60,60000),async(req,res,next)=>{try{
     const {action,payload:p={}}=req.body||{};const role=req.user.role,id=req.user.id;
     if(!(role==='student'?HOME_STUDENT:HOME_TEACHER).includes(action))fail(HOME_MSG,403);
@@ -227,6 +227,17 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
       const aid=Math.floor(Number(p.id));if(!(aid>0))fail('Aviso não encontrado.');out={id:aid};summary='Aviso de multa: já avisei o aluno';
     }else if(action==='msgLerNotif'){
       const nid=Math.floor(Number(p.id));if(!(nid>0))fail('Aviso não encontrado.');out={id:nid};summary='Guardar aviso';
+    }else if(action==='criarCliente'){
+      if(dat.teacher&&dat.teacher.specialist)fail('Quem cadastra alunos é o professor da turma. Fale com ele ou com o gerente do Banco.',403);
+      if(dat.config&&dat.config.professor_pode_cadastrar===false)fail('No momento você não pode cadastrar alunos. Fale com o gerente do Banco.',403);
+      const name=String(p.name||'').trim().slice(0,80);if(!name)fail('Escreva o nome completo do aluno.');
+      const cls=(dat.classes||[]).find(c=>Number(c.id)===Number(p.class_id));if(!cls)fail('Escolha a turma.');
+      const notes=String(p.notes||'').trim().slice(0,500);
+      out={name,class_id:Number(cls.id),notes};summary='Cadastro do aluno '+name;
+    }else if(action==='chamarGerente'){
+      const st=(dat.students||[]).find(s=>s.id===Number(p.student_id));if(!st)fail('Escolha um aluno da sua turma.',403);
+      const reason=String(p.reason||'').trim().slice(0,120);if(!reason)fail('Escreva o motivo em poucas palavras.');
+      out={student_id:st.id,reason};summary='Chamou o gerente por '+st.name;
     }else if(action==='consultarAlunoResumo'){
       const st=(dat.students||[]).find(s=>s.id===Number(p.student_id));if(!st)fail('Aluno fora da sua turma.',403);
       out={student_id:st.id};summary='Consulta de saldo e multas';
