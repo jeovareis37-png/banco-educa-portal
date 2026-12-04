@@ -5,7 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import {openDb} from './db.mjs';
 
-const HOME_MSG='Isso só pode ser feito no computador do Banco Educa, na escola.';
+const HOME_MSG='Isso não pode ser feito aqui. Procure o gerente.';
 const tokenHash=t=>createHash('sha256').update(t).digest('hex');
 const pbk=(pw,salt)=>new Promise((res,rej)=>pbkdf2(pw,salt,600000,32,'sha256',(e,k)=>e?rej(e):res(k)));
 function fail(msg,status=400){const e=new Error(msg);e.status=status;throw e}
@@ -19,14 +19,14 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
   app.use(express.json({limit:'6mb'}));
   // limite simples por IP para login e sync
   const hits=new Map();
-  const limit=(name,max,ms)=>(req,res,next)=>{const k=name+':'+req.ip,t=now(),a=(hits.get(k)||[]).filter(x=>t-x<ms);if(a.length>=max)return res.status(429).json({error:'Muitas tentativas seguidas. Espere alguns minutos ou chame o professor.'});a.push(t);hits.set(k,a);if(hits.size>5000)for(const [kk,v] of hits)if(!v.some(x=>t-x<ms))hits.delete(kk);next()};
+  const limit=(name,max,ms)=>(req,res,next)=>{const k=name+':'+req.ip,t=now(),a=(hits.get(k)||[]).filter(x=>t-x<ms);if(a.length>=max)return res.status(429).json({error:'Muitas tentativas seguidas. Espere alguns minutos ou procure o gerente.'});a.push(t);hits.set(k,a);if(hits.size>5000)for(const [kk,v] of hits)if(!v.some(x=>t-x<ms))hits.delete(kk);next()};
   const snap=async(kind,k)=>{const r=await q('SELECT data,updated_ms FROM educa_snap WHERE kind=? AND k=?',[kind,k]);return r[0]?{data:JSON.parse(r[0].data),updated_ms:Number(r[0].updated_ms)}:null};
   const auth=async(req,res,next)=>{try{const token=req.get('authorization')?.replace(/^Bearer /,'');if(!token||!/^[a-f0-9]{64}$/.test(token))fail('Entre de novo, por favor.',401);const r=await q('SELECT role,subject_id,expires FROM educa_sessions WHERE token_hash=?',[tokenHash(token)]);const s=r[0];if(!s||Number(s.expires)<now())fail('Entre de novo, por favor.',401);req.user={role:s.role,id:Number(s.subject_id),th:tokenHash(token)};next()}catch(e){next(e)}};
 
   app.get('/healthz',(req,res)=>res.json({ok:true}));
   app.get('/api/public',async(req,res,next)=>{try{const m=(await snap('meta','public'))?.data||{};res.json({version:'3.0',name:m.name||'Banco Educa',color:m.color||'#176b55',logo:m.logo||'',currency:m.currency||'R$',setup:false,home:true})}catch(e){next(e)}});
 
-  const LOGIN_MSG='CONTA BLOQUEADA! Aguarde até o dia seguinte ou procure o gerente.';
+  const LOGIN_MSG='CONTA BLOQUEADA! Procure o gerente.';
   const nextMidnight=()=>{const f=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now()));const[y,m,d]=f.split('-').map(Number);return Date.UTC(y,m-1,d+1,3,0,0)};
   const pinMsg=until=>{const mn=Math.max(1,Math.ceil((until-now())/60000));return 'CONTA BLOQUEADA! Tente de novo em '+mn+' minuto'+(mn>1?'s':'')+'. [[ATE:'+until+']]'};
   // Conta de aluno bloqueada por senhas erradas: igual à escola, só o gerente libera. O computador da escola recebe o pedido de bloqueio.
@@ -44,7 +44,7 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
     if(!login||pw.length>128)fail('Usuário/conta ou senha incorretos.',401);
     const key='login:'+p.role+':'+login;
     const at=(await q('SELECT failures,locked FROM educa_attempts WHERE k=?',[key]))[0];
-    if(at&&Number(at.locked)>now())fail(Number(at.failures)>=4&&Number(at.failures)<1e12&&p.role==='student'?LOGIN_MSG:'Muitas tentativas seguidas. Espere alguns minutos ou chame o professor.',Number(at.failures)>=4&&Number(at.failures)<1e12&&p.role==='student'?403:429);
+    if(at&&Number(at.locked)>now())fail(Number(at.failures)>=4&&Number(at.failures)<1e12&&p.role==='student'?LOGIN_MSG:'Muitas tentativas seguidas. Espere alguns minutos ou procure o gerente.',Number(at.failures)>=4&&Number(at.failures)<1e12&&p.role==='student'?403:429);
     const acc=await snap('account',p.role+':'+login);
     const row=acc?.data;
     let ok=false;
@@ -57,9 +57,9 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
     if(!ok){const n=(at?Number(at.failures):0)+1;const lock=n>=5&&p.role!=='student'?now()+Math.min(60,5*2**Math.min(4,n-5))*60000:0;
       await q('INSERT INTO educa_attempts(k,failures,locked) VALUES(?,?,?) ON CONFLICT(k) DO UPDATE SET failures=excluded.failures,locked=excluded.locked',[key,n,lock]);
       fail(n===4&&p.role!=='student'?'Senha incorreta. Mais um erro e o acesso fica parado por um tempo.':'Usuário/conta ou senha incorretos.',401)}
-    if(row.blocked)fail(p.role==='student'?LOGIN_MSG:'Conta bloqueada. Procure o gerente na escola.',403);
-    if(row.status&&row.status!=='ativa')fail('Sua conta ainda não está pronta. Fale com o professor.',403);
-    if(row.must_change||!row.pin_ready)fail('Primeiro acesso: troque a senha provisória na escola. Depois você entra aqui.',403);
+    if(row.blocked)fail(p.role==='student'?LOGIN_MSG:'Conta bloqueada. Procure o gerente.',403);
+    if(row.status&&row.status!=='ativa')fail('Sua conta ainda não está pronta. Procure o gerente.',403);
+    if(pw==='1234')fail('Essa senha não pode ser usada no portal. Procure o gerente para mudar a senha.',403);
     await q('DELETE FROM educa_attempts WHERE k=?',[key]);
     await q('DELETE FROM educa_sessions WHERE expires<?',[now()]);
     const token=randomBytes(32).toString('hex');
@@ -75,7 +75,7 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
       const exists=accs.some(r=>{try{return Number((typeof r.data==='string'?JSON.parse(r.data):r.data).id)===Number(req.user.id)}catch{return false}});
       const sync=await snap('meta','sync');
       if(!exists&&sync){await q('DELETE FROM educa_sessions WHERE token_hash=?',[req.user.th]);fail('Sessão encerrada. Entre novamente.',401)}
-      fail('Os dados ainda não chegaram da escola. Tente de novo mais tarde.',503)}
+      fail('Os dados ainda não chegaram. Tente de novo mais tarde ou procure o gerente.',503)}
     const sync=await snap('meta','sync');
     const reqs=await q("SELECT id,action,status,reason,summary,created_ms,done_ms FROM educa_requests WHERE role=? AND subject_id=? AND action NOT IN ('msgResponder','msgLer','msgLerNotif','jogosIniciar','jogosFinalizar','lerNotificacao','avisoMultaCiente') ORDER BY created_ms DESC LIMIT 30",[req.user.role,req.user.id]);
     const msgWait=(await q("SELECT summary FROM educa_requests WHERE role=? AND subject_id=? AND action='msgResponder' AND status='esperando' ORDER BY created_ms",[req.user.role,req.user.id])).map(r=>r.summary);
@@ -151,7 +151,7 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
   app.post('/api/action',auth,limit('action',60,60000),async(req,res,next)=>{try{
     const {action,payload:p={}}=req.body||{};const role=req.user.role,id=req.user.id;
     if(!(role==='student'?HOME_STUDENT:HOME_TEACHER).includes(action))fail(HOME_MSG,403);
-    const dat=(await snap('data:'+role,String(id)))?.data;if(!dat)fail('Os dados ainda não chegaram da escola. Tente de novo mais tarde.',503);
+    const dat=(await snap('data:'+role,String(id)))?.data;if(!dat)fail('Os dados ainda não chegaram. Tente de novo mais tarde ou procure o gerente.',503);
     if(action==='consultarPix'){
       const acct=String(p.account||'').trim().toUpperCase().slice(0,20);
       const rows=await q("SELECT k,data FROM educa_snap WHERE kind='account' AND k=?",['student:'+acct]);
