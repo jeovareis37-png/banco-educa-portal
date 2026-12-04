@@ -157,7 +157,7 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
       const rows=await q("SELECT k,data FROM educa_snap WHERE kind='account' AND k=?",['student:'+acct]);
       const a=rows[0]&&JSON.parse(rows[0].data);
       if(!a||a.id===id||!a.first_name||a.status!=='ativa')fail('Conta não encontrada.');
-      return res.json({id:a.id,name:a.first_name,account:acct});
+      return res.json({id:a.id,name:a.pix_name||a.first_name,account:acct,turma:a.turma||''});
     }
     const key=req.get('Idempotency-Key');if(!key||!/^[a-zA-Z0-9-]{16,80}$/.test(key))fail('Chave de operação inválida.');
     const rid='home-'+key.slice(0,70);
@@ -177,7 +177,7 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
         await verifyPin(id,p.pin);
         const acct=String(p.account||'').trim().toUpperCase().slice(0,20);const a=(await q("SELECT data FROM educa_snap WHERE kind='account' AND k=?",['student:'+acct]))[0];const ad=a&&JSON.parse(a.data);
         if(!ad||ad.id!==Number(p.recipient_id)||ad.id===id)fail('Confira o nome de quem vai receber.');
-        out={account:acct,recipient_id:ad.id,amount};spend=cents;summary='Pix de '+brl(cents)+' para '+ad.first_name;
+        out={account:acct,recipient_id:ad.id,amount};spend=cents;summary='Pix de '+brl(cents)+' para '+(ad.pix_name||ad.first_name);
       }else if(action==='poupancaGuardar'){
         const amount=num(p.amount,0.01,100000,'Digite um valor certo.');const cents=Math.round(amount*100);
         if(cents>free)fail('Você não tem saldo livre para isso agora. Seu saldo livre é '+brl(Math.max(0,free))+'.');
