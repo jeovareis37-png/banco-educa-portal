@@ -220,7 +220,7 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
         out={items};summary='Pedido da Lojinha: '+count+' item'+(count>1?'s':'')+' por '+brl(total);
       }else if(action==='solicitarEmprestimo'){
         const amount=num(p.amount,0.01,1000000,'Digite um valor certo.');const count=Math.round(num(p.count,1,36,'Escolha as parcelas.'));
-        const room=Number(dat.student?.loan_free??dat.student?.loan_limit??0);if(Math.round(amount*100)>room)fail('Esse valor passa do seu limite. Você ainda pode pedir '+brl(room)+'.');
+        if(dat.student?.simples)fail('Essa opção não está disponível para você.');const room=Number(dat.student?.loan_free??dat.student?.loan_limit??0);if(Math.round(amount*100)>room)fail('Esse valor passa do seu limite. Você ainda pode pedir '+brl(room)+'.');
         await verifyPin(id,p.pin);out={amount,count};summary='Pedir empréstimo de '+brl(Math.round(amount*100))+' em '+count+' parcela'+(count>1?'s':'');
       }
     }else if(action==='avisoMultaCiente'){
