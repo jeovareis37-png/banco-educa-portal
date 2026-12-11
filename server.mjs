@@ -24,7 +24,7 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
   const auth=async(req,res,next)=>{try{const token=req.get('authorization')?.replace(/^Bearer /,'');if(!token||!/^[a-f0-9]{64}$/.test(token))fail('Entre de novo, por favor.',401);const r=await q('SELECT role,subject_id,expires FROM educa_sessions WHERE token_hash=?',[tokenHash(token)]);const s=r[0];if(!s||Number(s.expires)<now())fail('Entre de novo, por favor.',401);req.user={role:s.role,id:Number(s.subject_id),th:tokenHash(token)};next()}catch(e){next(e)}};
 
   app.get('/healthz',(req,res)=>res.json({ok:true}));
-  app.get('/api/public',async(req,res,next)=>{try{const m=(await snap('meta','public'))?.data||{};res.json({version:'3.0',name:m.name||'Banco Educa',color:m.color||'#176b55',logo:m.logo||'',currency:m.currency||'R$',setup:false,home:true})}catch(e){next(e)}});
+  app.get('/api/public',async(req,res,next)=>{try{const m=(await snap('meta','public'))?.data||{};res.json({version:'3.0',app:'v22.20',name:m.name||'Banco Educa',color:m.color||'#176b55',logo:m.logo||'',currency:m.currency||'R$',setup:false,home:true})}catch(e){next(e)}});
 
   const LOGIN_MSG='CONTA BLOQUEADA! Procure o gerente.';
   const nextMidnight=()=>{const f=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now()));const[y,m,d]=f.split('-').map(Number);return Date.UTC(y,m-1,d+1,3,0,0)};
@@ -77,7 +77,7 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
       if(!exists&&sync){await q('DELETE FROM educa_sessions WHERE token_hash=?',[req.user.th]);fail('Sessão encerrada. Entre novamente.',401)}
       fail('Os dados ainda não chegaram. Tente de novo mais tarde ou procure o gerente.',503)}
     const sync=await snap('meta','sync');
-    const reqs=await q("SELECT id,action,status,reason,summary,created_ms,done_ms FROM educa_requests WHERE role=? AND subject_id=? AND action NOT IN ('msgResponder','msgLer','msgLerNotif','jogosIniciar','jogosFinalizar','lerNotificacao','avisoMultaCiente') ORDER BY created_ms DESC LIMIT 30",[req.user.role,req.user.id]);
+    const reqs=await q("SELECT id,action,status,reason,summary,created_ms,done_ms FROM educa_requests WHERE role=? AND subject_id=? AND action NOT IN ('msgResponder','msgLer','msgLerNotif','jogosIniciar','jogosResponder','jogosFinalizar','lerNotificacao','avisoMultaCiente') ORDER BY created_ms DESC LIMIT 30",[req.user.role,req.user.id]);
     const msgWait=(await q("SELECT summary FROM educa_requests WHERE role=? AND subject_id=? AND action='msgResponder' AND status='esperando' ORDER BY created_ms",[req.user.role,req.user.id])).map(r=>r.summary);
     const waiting=Number((await q("SELECT COALESCE(SUM(spend),0) n FROM educa_requests WHERE role=? AND subject_id=? AND status='esperando'",[req.user.role,req.user.id]))[0]?.n||0);
     const base=Number(s.data.student?.available_balance??s.data.student?.balance??0);
@@ -97,7 +97,7 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
       if(out.student){out.student={...out.student,available_balance:free};if(out.student.balance!=null)out.student.balance_with_requests=free}
       if(out.savings){const sv=out.savings;out.savings={...sv,balance:Math.max(0,Number(sv.balance||0)+dSav),available:Math.max(0,Number(sv.available||0)+Math.min(0,dSav)),pending:pend.some(r=>String(r.action).startsWith('poupanca'))}}
     }
-    res.json({...out,home:{online:true,pc_online:!!sync?.updated_ms&&(now()-Number(sync.updated_ms))<30000,updated_at:sync?.data?.updated_at||null,received_ms:sync?.updated_ms||null,can_act:true,msg_pending:msgWait,free_balance:free,waiting_spend:waiting,requests:reqs.map(r=>({...r,created_ms:Number(r.created_ms),done_ms:r.done_ms?Number(r.done_ms):null}))}});
+    res.json({...out,home:{online:true,pc_online:!!sync?.updated_ms&&(now()-Number(sync.updated_ms))<30000,updated_at:sync?.data?.updated_at||null,received_ms:sync?.updated_ms||null,can_act:true,quiz_feedback:sync?.data?.quiz_feedback===true,can_manage_calls:req.user.role==='teacher',msg_pending:msgWait,free_balance:free,waiting_spend:waiting,requests:reqs.map(r=>({...r,created_ms:Number(r.created_ms),done_ms:r.done_ms?Number(r.done_ms):null}))}});
   }catch(e){next(e)}});
 
   // Sincronizador do computador da escola
@@ -117,7 +117,7 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
       if(!Array.isArray(b.keep[kind]))continue;const keep=new Set(b.keep[kind].map(String));
       const rows=await q('SELECT k FROM educa_snap WHERE kind=?',[kind]);
       for(const r of rows)if(!keep.has(r.k))await q('DELETE FROM educa_snap WHERE kind=? AND k=?',[kind,r.k])}
-    if(b.updated_at)await q('INSERT INTO educa_snap(kind,k,hash,data,updated_ms) VALUES(?,?,?,?,?) ON CONFLICT(kind,k) DO UPDATE SET data=excluded.data,updated_ms=excluded.updated_ms',['meta','sync','',JSON.stringify({updated_at:String(b.updated_at).slice(0,40)}),t]);
+    if(b.updated_at)await q('INSERT INTO educa_snap(kind,k,hash,data,updated_ms) VALUES(?,?,?,?,?) ON CONFLICT(kind,k) DO UPDATE SET data=excluded.data,updated_ms=excluded.updated_ms',['meta','sync','',JSON.stringify({updated_at:String(b.updated_at).slice(0,40),quiz_feedback:Array.isArray(b.capabilities)&&b.capabilities.includes('quiz-feedback')}),t]);
     res.json({ok:true,items:n});
   }catch(e){next(e)}});
   app.get('/api/sync/hashes',syncAuth,async(req,res,next)=>{try{const rows=await q('SELECT kind,k,hash FROM educa_snap');res.json(Object.fromEntries(rows.map(r=>[r.kind+'|'+r.k,r.hash])))}catch(e){next(e)}});
@@ -145,9 +145,9 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
       fail(n===3?'Senha incorreta. Atenção: mais um erro e a conta fica bloqueada por um tempo.':'Senha incorreta.',403)}
     await q('DELETE FROM educa_attempts WHERE k=?',[key]);
   };
-  const HOME_STUDENT=['consultarPix','transferirPix','solicitarEmprestimo','poupancaGuardar','poupancaTirar','poupancaMeta','enviarPedido','lerNotificacao','jogosComprarMoedas','jogosTrocarMedalhas','jogosIniciar','jogosFinalizar','msgResponder','msgLer'];
+  const HOME_STUDENT=['consultarPix','transferirPix','solicitarEmprestimo','poupancaGuardar','poupancaTirar','poupancaMeta','enviarPedido','lerNotificacao','jogosComprarMoedas','jogosTrocarMedalhas','jogosIniciar','jogosResponder','jogosFinalizar','msgResponder','msgLer'];
   const syncOk=s=>!!s?.updated_ms&&(now()-Number(s.updated_ms))<30000;
-  const HOME_TEACHER=['registrarMovimentacao','registrarMulta','avisoMultaCiente','msgResponder','msgLer','msgLerNotif','consultarAlunoResumo','criarCliente','chamarGerente'];
+  const HOME_TEACHER=['registrarMovimentacao','registrarMulta','avisoMultaCiente','msgResponder','msgLer','msgLerNotif','consultarAlunoResumo','criarCliente','chamarGerente','autorizarChamada','recusarChamada'];
   app.post('/api/action',auth,limit('action',60,60000),async(req,res,next)=>{try{
     const {action,payload:p={}}=req.body||{};const role=req.user.role,id=req.user.id;
     if(!(role==='student'?HOME_STUDENT:HOME_TEACHER).includes(action))fail(HOME_MSG,403);
@@ -202,12 +202,17 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
         if(!g.unlocked)fail('Esse jogo ainda está trancado. Complete a barra!');
         if(Number(dat.games?.coins||0)<(p.again===true?Number(g.continue_cost||1):Number(g.play_cost||1)))fail('Você ainda não tem moedas. Ganhe ou compre moedas!');
         out={game_key:g.key,again:p.again===true};summary='Começar jogo valendo';
+      }else if(action==='jogosResponder'){
+        if(!syncOk(await snap('meta','sync')))fail('O banco está fechado nesse momento. Jogue no treino.',503);
+        const sid=Number(p.session_id),qid=Number(p.question_id),choice=Number(p.choice);
+        if(!Number.isSafeInteger(sid)||sid<1||!Number.isSafeInteger(qid)||qid<1||!Number.isInteger(choice)||choice<0||choice>3)fail('Resposta inválida.');
+        out={session_id:sid,question_id:qid,choice};summary='Responder pergunta';
       }else if(action==='jogosFinalizar'){
         const sid=Math.floor(Number(p.session_id));if(!(sid>0))fail('Partida não encontrada.');
         const answers=(Array.isArray(p.answers)?p.answers:[]).slice(0,30).map(a=>({question_id:Math.floor(Number(a?.question_id)||0),choice:Math.floor(Number(a?.choice))}));
         out={session_id:sid,score:Math.max(0,Math.min(100000,Math.floor(Number(p.score)||0))),answers};summary='Terminar jogo valendo';
       }else if(action==='lerNotificacao'){
-        out={};summary='Marcar avisos como lidos';
+        const ids=Array.isArray(p.ids)?[...new Set(p.ids.filter(id=>Number.isInteger(id)&&id>0))].slice(0,20):null;out=ids?{ids}:{};summary='Marcar avisos como lidos';
       }else if(action==='poupancaMeta'){
         const g=p.goal===''||p.goal==null?0:num(p.goal,0,1000000,'Digite um valor certo para a meta.');
         out={goal:g,name:String(p.name||'').trim().slice(0,60)};summary=g>0?'Meta do cofrinho: '+brl(Math.round(g*100)):'Tirar a meta do cofrinho';
@@ -220,7 +225,7 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
         out={items};summary='Pedido da Lojinha: '+count+' item'+(count>1?'s':'')+' por '+brl(total);
       }else if(action==='solicitarEmprestimo'){
         const amount=num(p.amount,0.01,1000000,'Digite um valor certo.');const count=Math.round(num(p.count,1,36,'Escolha as parcelas.'));
-        if(dat.student?.simples)fail('Essa opção não está disponível para você.');const room=Number(dat.student?.loan_free??dat.student?.loan_limit??0);if(Math.round(amount*100)>room)fail('Esse valor passa do seu limite. Você ainda pode pedir '+brl(room)+'.');
+        if(dat.student?.simples)fail('Essa opção não está disponível para você.');const room=Number(dat.student?.loan_free??dat.student?.loan_limit??0);if(Math.round(amount*100)>room)fail('LIMITE INSUFICIENTE! FALE COM O GERENTE!');
         await verifyPin(id,p.pin);out={amount,count};summary='Pedir empréstimo de '+brl(Math.round(amount*100))+' em '+count+' parcela'+(count>1?'s':'');
       }
     }else if(action==='avisoMultaCiente'){
@@ -234,6 +239,9 @@ export async function createPortal({db,syncKey,distDir,now=()=>Date.now()}){
       const cls=(dat.classes||[]).find(c=>Number(c.id)===Number(p.class_id));if(!cls)fail('Escolha a turma.');
       const notes=String(p.notes||'').trim().slice(0,500);
       out={name,class_id:Number(cls.id),notes};summary='Cadastro do aluno '+name;
+    }else if(action==='autorizarChamada'||action==='recusarChamada'){
+      const cid=Number(p.id);if(!Number.isInteger(cid)||cid<=0||!(dat.msg?.calls||[]).some(c=>Number(c.id)===cid&&c.status==='aguardando'&&c.requested_by==='gerente'))fail('Chamada não encontrada ou já tratada.',403);
+      out={id:cid};summary=action==='autorizarChamada'?'Autorizar chamada':'Não autorizar chamada';
     }else if(action==='chamarGerente'){
       const st=(dat.students||[]).find(s=>s.id===Number(p.student_id));if(!st)fail('Escolha um aluno da sua turma.',403);
       const reason=String(p.reason||'').trim().slice(0,120);if(!reason)fail('Escreva o motivo em poucas palavras.');
